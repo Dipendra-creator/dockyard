@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/Dipendra-creator/dockyard/security/advisories/new
+    about: Report security issues privately, please.
+  - name: Dockyard vs Docker Desktop
+    url: https://github.com/Dipendra-creator/dockyard/blob/main/docs/COMPARISON.md
+    about: Feature matrix, benchmarks and known limitations.

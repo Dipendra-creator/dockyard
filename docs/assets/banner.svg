@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a1c53"/><stop offset=".6" stop-color="#0d2985"/><stop offset="1" stop-color="#1640b0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".22" cy=".42" r=".55">
+      <stop offset="0" stop-color="#4684f7" stop-opacity=".55"/><stop offset="1" stop-color="#4684f7" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.3" fill="#fff" fill-opacity=".07"/></pattern>
+    <clipPath id="frame"><rect width="1280" height="420" rx="28"/></clipPath>
+    <style>
+      @keyframes bob { 0%,100% { transform: translateY(0) rotate(0deg) } 50% { transform: translateY(-7px) rotate(-1.2deg) } }
+      @keyframes drift { from { transform: translateX(0) } to { transform: translateX(-160px) } }
+      @keyframes drop0 { 0%, 0% { transform: translateY(-1.4px); opacity: 0 } 45%, 100% { transform: translateY(0); opacity: 1 } }
+      @keyframes drop1 { 0%, 9% { transform: translateY(-1.4px); opacity: 0 } 54%, 100% { transform: translateY(0); opacity: 1 } }
+      @keyframes drop2 { 0%, 18% { transform: translateY(-1.4px); opacity: 0 } 63%, 100% { transform: translateY(0); opacity: 1 } }
+      @keyframes drop3 { 0%, 28% { transform: translateY(-1.4px); opacity: 0 } 72%, 100% { transform: translateY(0); opacity: 1 } }
+      @keyframes drop4 { 0%, 37% { transform: translateY(-1.4px); opacity: 0 } 82%, 100% { transform: translateY(0); opacity: 1 } }
+      @keyframes drop5 { 0%, 46% { transform: translateY(-1.4px); opacity: 0 } 91%, 100% { transform: translateY(0); opacity: 1 } }
+      .ship { animation: bob 5s ease-in-out infinite; transform-origin: 300px 230px }
+      .wa { animation: drift 7s linear infinite }
+      .wb { animation: drift 11s linear infinite reverse }
+      .d0 { animation: drop0 1.8s cubic-bezier(.3,1.2,.5,1) } .d1 { animation: drop1 1.8s cubic-bezier(.3,1.2,.5,1) } .d2 { animation: drop2 1.8s cubic-bezier(.3,1.2,.5,1) } .d3 { animation: drop3 1.8s cubic-bezier(.3,1.2,.5,1) } .d4 { animation: drop4 1.8s cubic-bezier(.3,1.2,.5,1) } .d5 { animation: drop5 1.8s cubic-bezier(.3,1.2,.5,1) }
+    </style>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1280" height="420" fill="url(#bg)"/>
+    <rect width="1280" height="420" fill="url(#dots)"/>
+    <rect width="1280" height="420" fill="url(#glow)"/>
+    <g class="ship"><g transform="translate(150 70) scale(12.5)"><rect class="d0" x="4.6" y="7.4" width="3.4" height="3.4" rx=".5" fill="#fff"/><rect class="d1" x="8.6" y="7.4" width="3.4" height="3.4" rx=".5" fill="#fff"/><rect class="d2" x="12.6" y="7.4" width="3.4" height="3.4" rx=".5" fill="#fff"/><rect class="d3" x="16.6" y="7.4" width="3.4" height="3.4" rx=".5" fill="#fff"/><rect class="d4" x="8.6" y="3.4" width="3.4" height="3.4" rx=".5" fill="#fff"/><rect class="d5" x="12.6" y="3.4" width="3.4" height="3.4" rx=".5" fill="#fff"/><path d="M1.6 11.8h20.8l-3 5.6a1.6 1.6 0 0 1-1.4.8H6a1.6 1.6 0 0 1-1.4-.8z" fill="#fff"/><path d="M2 21.2c1.6 0 1.6-1.1 3.3-1.1s1.6 1.1 3.3 1.1 1.6-1.1 3.3-1.1 1.6 1.1 3.3 1.1 1.6-1.1 3.3-1.1 1.6 1.1 3.3 1.1" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></g></g>
+    <g transform="translate(0 352)"><path class="wa" d="M0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0 q20.0 -9 40.0 0 t40.0 0" fill="none" stroke="#5f8dff" stroke-opacity=".35" stroke-width="3"/><path class="wb" d="M0 18 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0 q30.0 -7 60.0 0 t60.0 0" fill="none" stroke="#8fb0ff" stroke-opacity=".2" stroke-width="2"/></g>
+    <text x="520" y="178" font-size="92" font-weight="800" fill="#fff" letter-spacing="-2">Dockyard</text>
+    <text x="524" y="236" font-size="28" fill="#c9d7ff">The fast, native dashboard for Docker.</text>
+    <g><rect x="520" y="286" width="160" height="40" rx="20" fill="#ffffff" fill-opacity=".1" stroke="#ffffff" stroke-opacity=".22"/><text x="600" y="312" text-anchor="middle" font-size="17" fill="#fff"><tspan font-weight="700">0.4 s</tspan> to window</text></g><g><rect x="694.0" y="286" width="142" height="40" rx="20" fill="#ffffff" fill-opacity=".1" stroke="#ffffff" stroke-opacity=".22"/><text x="765" y="312" text-anchor="middle" font-size="17" fill="#fff"><tspan font-weight="700">~93 MB</tspan> memory</text></g><g><rect x="849.6" y="286" width="96" height="40" rx="20" fill="#ffffff" fill-opacity=".1" stroke="#ffffff" stroke-opacity=".22"/><text x="897" y="312" text-anchor="middle" font-size="17" fill="#fff"><tspan font-weight="700">9 MB</tspan> app</text></g><g><rect x="959.2" y="286" width="234" height="40" rx="20" fill="#ffffff" fill-opacity=".1" stroke="#ffffff" stroke-opacity=".22"/><text x="1076" y="312" text-anchor="middle" font-size="17" fill="#fff"><tspan font-weight="700">macOS · Windows · Linux</tspan></text></g>
+  </g>
+</svg>

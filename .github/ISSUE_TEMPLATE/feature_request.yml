@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest an idea or something Docker Desktop does that Dockyard should too
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the problem or workflow, not just the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How should it look or behave? If Docker Desktop has it, a screenshot of theirs helps us match the layout.
+  - type: dropdown
+    id: dd
+    attributes:
+      label: Does Docker Desktop have this?
+      options:
+        - "Yes"
+        - "No"
+        - Not sure

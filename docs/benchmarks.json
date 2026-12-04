@@ -1,0 +1,52 @@
+{
+  "environment": {
+    "machine": "Apple M5, 16 GB RAM",
+    "os": "macOS 27.2.1",
+    "docker_desktop": "4.57.0 (engine 29.1.3)",
+    "dockyard": "0.3.0",
+    "date": "2026-12-04",
+    "notes": "Warm file cache; apps fully quit between cold runs; no containers running; memory is resident set size (RSS) summed per process group."
+  },
+  "app_size_mb": {
+    "docker_desktop": 2228.4,
+    "dockyard": 9.1
+  },
+  "cold_start_to_window_s": {
+    "docker_desktop": 2.54,
+    "dockyard": 0.52
+  },
+  "warm_start_to_window_s": {
+    "dockyard_runs": [
+      0.39,
+      0.38,
+      0.38,
+      0.38,
+      0.36
+    ],
+    "dockyard_median": 0.38
+  },
+  "engine_ready_s": {
+    "docker_desktop_app": 3.21,
+    "dockyard_starting_dd_engine": 2.71
+  },
+  "memory_mb": {
+    "docker_desktop_with_dashboard": {
+      "dd_ui": 518,
+      "dd_services": 514,
+      "vm": 808,
+      "dockyard": 0
+    },
+    "dockyard_with_dd_engine_no_dashboard": {
+      "dd_ui": 237,
+      "dd_services": 606,
+      "vm": 995,
+      "dockyard": 93
+    }
+  },
+  "idle_cpu_pct": {
+    "docker_desktop_dashboard_ui": 5.37,
+    "docker_desktop_services": 1.33,
+    "dockyard": 0.13,
+    "docker_desktop_background_helper": 0.1
+  }
+}

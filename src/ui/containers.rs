@@ -963,13 +963,25 @@ impl AppView {
     }
 }
 
-#[derive(PartialEq, PartialOrd)]
 enum SortVal {
     S(String),
     N(f64),
 }
 
+// All comparisons go through `cmp`, so NaN sorts consistently.
+impl PartialEq for SortVal {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
 impl Eq for SortVal {}
+
+impl PartialOrd for SortVal {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
 
 impl Ord for SortVal {
     fn cmp(&self, other: &Self) -> Ordering {

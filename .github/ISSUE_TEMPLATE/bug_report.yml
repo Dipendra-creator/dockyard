@@ -1,0 +1,61 @@
+name: Bug report
+description: Something doesn't work the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please check [existing issues](https://github.com/Dipendra-creator/dockyard/issues) first.
+        **Security problems:** please don't file them here. See [SECURITY.md](https://github.com/Dipendra-creator/dockyard/blob/main/SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Containers
+        2. Click …
+        3. See …
+  - type: input
+    id: version
+    attributes:
+      label: Dockyard version
+      description: Settings → About
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows
+        - Linux (x64)
+        - Linux (arm64)
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine
+      options:
+        - Docker Desktop
+        - Colima
+        - OrbStack
+        - Rancher Desktop
+        - Podman
+        - Docker Engine (dockerd)
+        - Remote / other
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or logs
+      description: Please hide container names, paths or env values you don't want to share.
