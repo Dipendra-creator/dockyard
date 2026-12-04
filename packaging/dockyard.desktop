@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Dockyard
+Comment=Fast native dashboard for Docker
+Exec=dockyard
+Icon=dockyard
+Terminal=false
+Categories=Development;Utility;
+Keywords=docker;containers;images;volumes;
