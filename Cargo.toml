@@ -37,3 +37,8 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# xattr 0.2.3 (pulled in by gpui's HTTP client) uses libc::ENOATTR, which newer
+# libc releases removed for Linux. This vendored copy maps it to ENODATA.
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
