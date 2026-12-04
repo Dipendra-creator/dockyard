@@ -29,6 +29,8 @@ pub struct Prefs {
     // Ask Gordon (Claude)
     pub claude_allow_actions: bool,
     pub claude_model: String,
+    /// Version that last ran, to announce updates.
+    pub last_version: String,
 }
 
 impl Default for Prefs {
@@ -53,6 +55,7 @@ impl Default for Prefs {
             skipped_version: String::new(),
             claude_allow_actions: false,
             claude_model: String::new(),
+            last_version: String::new(),
         }
     }
 }

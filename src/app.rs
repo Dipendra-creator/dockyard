@@ -1364,6 +1364,16 @@ impl AppView {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         self.ticks += 1;
+        if self.ticks == 2 && self.prefs.last_version != updater::VERSION {
+            if !self.prefs.last_version.is_empty() {
+                self.push_notification(
+                    NotifyKind::Success,
+                    format!("Dockyard was updated to v{} (from v{})", updater::VERSION, self.prefs.last_version),
+                    cx,
+                );
+            }
+            self.prefs.last_version = updater::VERSION.to_string();
+        }
         self.sync_prefs();
         // Check for updates shortly after launch, then every 6 hours.
         if self.startup.update_now && self.ticks == 2 {
