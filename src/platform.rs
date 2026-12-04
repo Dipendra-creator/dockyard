@@ -286,3 +286,40 @@ pub fn notify(title: &str, message: &str) {
         let _ = (title, message);
     }
 }
+
+/// Adds or removes a login item that starts Dockyard in the menu bar.
+pub fn set_launch_at_login(on: bool) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let plist = home_dir().join("Library/LaunchAgents/dev.dockyard.app.plist");
+        if !on {
+            let _ = std::fs::remove_file(&plist);
+            return Ok(());
+        }
+        let exe = std::env::current_exe()?;
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.dockyard.app</string>
+  <key>ProgramArguments</key>
+  <array><string>{}</string><string>--background</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+"#,
+            exe.display()
+        );
+        if let Some(dir) = plist.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(plist, xml)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = on;
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "only available on macOS for now"))
+    }
+}

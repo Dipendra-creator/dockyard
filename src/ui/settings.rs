@@ -34,7 +34,7 @@ impl AppView {
         cx.notify();
     }
 
-    fn toggle_row(
+    pub(crate) fn toggle_row(
         &self,
         id: &'static str,
         label: &'static str,

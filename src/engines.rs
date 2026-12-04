@@ -28,6 +28,7 @@ pub struct Spec {
     pub install: Option<Vec<String>>,
     pub start: Option<Vec<String>>,
     pub stop: Option<Vec<String>>,
+    pub restart: Option<Vec<String>>,
     pub website: &'static str,
 }
 
@@ -64,19 +65,60 @@ pub fn colima_start(cpus: u32, memory_gb: u32, disk_gb: u32) -> Vec<String> {
     v
 }
 
+/// Whether Docker Desktop's `docker desktop` CLI plugin is available.
+fn dd_cli() -> bool {
+    home_dir().join(".docker/cli-plugins/docker-desktop").exists()
+        || PathBuf::from("/Applications/Docker.app/Contents/Resources/cli-plugins/docker-desktop").exists()
+}
+
+/// Docker Desktop's settings file (macOS).
+fn dd_settings_path() -> PathBuf {
+    home_dir().join("Library/Group Containers/group.com.docker/settings-store.json")
+}
+
+/// Turns Docker Desktop's "open the dashboard on startup" behaviour on or
+/// off, so its engine can be started without the dashboard window.
+pub fn dd_set_dashboard_on_startup(open: bool) -> std::io::Result<()> {
+    let path = dd_settings_path();
+    let mut v: serde_json::Value = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if v["OpenUIOnStartupDisabled"].as_bool() == Some(!open) {
+        return Ok(());
+    }
+    v["OpenUIOnStartupDisabled"] = serde_json::Value::Bool(!open);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, serde_json::to_vec_pretty(&v)?)
+}
+
+/// Command that starts the given engine using its saved configuration.
+pub fn start_command(spec: &Spec, colima_cfg: (u32, u32, u32)) -> Option<Vec<String>> {
+    match spec.kind {
+        // Colima remembers its VM settings after the first start.
+        Kind::Colima if colima_home().join("default").exists() => args(&["colima", "start"]),
+        Kind::Colima => Some(colima_start(colima_cfg.0, colima_cfg.1, colima_cfg.2)),
+        _ => spec.start.clone(),
+    }
+}
+
 pub fn specs() -> Vec<Spec> {
     let home = home_dir();
     let mut out = Vec::new();
     if cfg!(target_os = "macos") {
+        let cli = dd_cli();
         out.push(Spec {
             kind: Kind::DockerDesktop,
             name: "Docker Desktop",
-            blurb: "Docker's own app. Runs the engine in its VM; its dashboard is heavy, but Dockyard can use just the engine.",
+            blurb: "Docker's own engine. Dockyard starts it without the Docker Desktop dashboard window.",
             endpoint: Endpoint::Unix(home.join(".docker/run/docker.sock")),
             cli_context: Some("desktop-linux"),
             install: args(&["brew", "install", "--cask", "docker"]),
-            start: args(&["open", "-a", "Docker"]),
-            stop: args(&["osascript", "-e", "quit app \"Docker\""]),
+            start: if cli { args(&["docker", "desktop", "start", "--detach"]) } else { args(&["open", "-g", "-j", "-a", "Docker"]) },
+            stop: if cli { args(&["docker", "desktop", "stop"]) } else { args(&["osascript", "-e", "quit app \"Docker\""]) },
+            restart: if cli { args(&["docker", "desktop", "restart", "--detach"]) } else { None },
             website: "https://docs.docker.com/desktop/",
         });
         out.push(Spec {
@@ -88,6 +130,7 @@ pub fn specs() -> Vec<Spec> {
             install: args(&["brew", "install", "colima"]),
             start: Some(colima_start(2, 4, 60)),
             stop: args(&["colima", "stop"]),
+            restart: args(&["colima", "restart"]),
             website: "https://github.com/abiosoft/colima",
         });
         out.push(Spec {
@@ -99,6 +142,7 @@ pub fn specs() -> Vec<Spec> {
             install: args(&["brew", "install", "--cask", "orbstack"]),
             start: args(&["open", "-a", "OrbStack"]),
             stop: args(&["orb", "stop"]),
+            restart: args(&["orb", "restart"]),
             website: "https://orbstack.dev",
         });
         out.push(Spec {
@@ -110,6 +154,7 @@ pub fn specs() -> Vec<Spec> {
             install: args(&["brew", "install", "--cask", "rancher"]),
             start: args(&["open", "-a", "Rancher Desktop"]),
             stop: args(&["osascript", "-e", "quit app \"Rancher Desktop\""]),
+            restart: None,
             website: "https://rancherdesktop.io",
         });
     } else if cfg!(windows) {
@@ -122,6 +167,7 @@ pub fn specs() -> Vec<Spec> {
             install: args(&["winget", "install", "-e", "--id", "Docker.DockerDesktop"]),
             start: args(&["cmd", "/C", "start", "", "C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe"]),
             stop: None,
+            restart: None,
             website: "https://docs.docker.com/desktop/",
         });
         out.push(Spec {
@@ -133,6 +179,7 @@ pub fn specs() -> Vec<Spec> {
             install: args(&["winget", "install", "-e", "--id", "SUSE.RancherDesktop"]),
             start: None,
             stop: None,
+            restart: None,
             website: "https://rancherdesktop.io",
         });
         out.push(Spec {
@@ -144,6 +191,7 @@ pub fn specs() -> Vec<Spec> {
             install: args(&["winget", "install", "-e", "--id", "RedHat.Podman"]),
             start: args(&["podman", "machine", "start"]),
             stop: args(&["podman", "machine", "stop"]),
+            restart: None,
             website: "https://podman.io",
         });
     } else {
@@ -156,6 +204,7 @@ pub fn specs() -> Vec<Spec> {
             install: None,
             start: args(&["systemctl", "start", "docker"]),
             stop: None,
+            restart: None,
             website: "https://docs.docker.com/engine/install/",
         });
         out.push(Spec {
@@ -167,6 +216,7 @@ pub fn specs() -> Vec<Spec> {
             install: None,
             start: args(&["systemctl", "--user", "start", "docker-desktop"]),
             stop: args(&["systemctl", "--user", "stop", "docker-desktop"]),
+            restart: None,
             website: "https://docs.docker.com/desktop/setup/install/linux/",
         });
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/run/user/1000"));
@@ -179,6 +229,7 @@ pub fn specs() -> Vec<Spec> {
             install: None,
             start: args(&["systemctl", "--user", "start", "podman.socket"]),
             stop: args(&["systemctl", "--user", "stop", "podman.socket"]),
+            restart: None,
             website: "https://podman.io",
         });
     }
@@ -239,6 +290,7 @@ pub fn probe_endpoint(endpoint: &Endpoint) -> Probe {
         install: None,
         start: None,
         stop: None,
+        restart: None,
         website: "",
     })
 }
@@ -247,11 +299,35 @@ pub fn probe_endpoint(endpoint: &Endpoint) -> Probe {
 /// e.g. /var/run/docker.sock → Docker Desktop's socket).
 pub fn same(a: &Endpoint, b: &Endpoint) -> bool {
     match (a, b) {
-        (Endpoint::Unix(x), Endpoint::Unix(y)) => {
-            x == y || matches!((x.canonicalize(), y.canonicalize()), (Ok(cx), Ok(cy)) if cx == cy)
-        }
+        (Endpoint::Unix(x), Endpoint::Unix(y)) => x == y || resolve(x) == resolve(y),
         _ => a.to_docker_host() == b.to_docker_host(),
     }
+}
+
+/// Follows socket symlinks, even when the target doesn't exist yet
+/// (/var/run/docker.sock → Docker Desktop's socket while it's stopped).
+fn resolve(p: &std::path::Path) -> PathBuf {
+    if let Ok(c) = p.canonicalize() {
+        return c;
+    }
+    match std::fs::read_link(p) {
+        Ok(t) if t.is_absolute() => t,
+        Ok(t) => p.parent().map(|d| d.join(&t)).unwrap_or(t),
+        Err(_) => p.to_path_buf(),
+    }
+}
+
+/// The engine Dockyard should start when nothing is reachable: the selected
+/// one, or (when auto-detecting) the first installed engine.
+pub fn start_target(current: &Endpoint, explicit: bool) -> Option<Spec> {
+    let specs = specs();
+    if let Some(s) = specs.iter().find(|s| same(&s.endpoint, current)) {
+        return Some(s.clone());
+    }
+    if explicit {
+        return None;
+    }
+    specs.into_iter().find(|s| probe(s).installed && s.start.is_some())
 }
 
 /// Which known engine an endpoint belongs to.

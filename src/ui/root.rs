@@ -68,7 +68,14 @@ impl Render for AppView {
             .on_action(cx.listener(|this, _: &GoBuilds, _, cx| this.navigate(Page::Builds, cx)))
             .on_action(cx.listener(|this, _: &GoHub, _, cx| this.navigate(Page::Hub, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| this.navigate(Page::Settings, cx)))
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(cx.listener(|this, _: &CloseWindow, window, _| {
+                if this.prefs.keep_in_menu_bar && crate::tray::available() {
+                    crate::tray::hide_to_menu_bar();
+                } else {
+                    window.remove_window();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Quit, _, cx| this.quit_app(cx)))
             .on_action(|_: &Minimize, window, _| window.minimize_window())
             .size_full()
             .relative()
@@ -169,7 +176,7 @@ impl AppView {
                 | Page::Disk
         );
         if needs_engine && self.engine != Engine::Running && !self.loaded.containers {
-            return self.render_engine_state().into_any_element();
+            return self.render_engine_state(cx).into_any_element();
         }
         match self.page {
             Page::Containers if self.detail.is_some() => self.render_container_detail(window, cx),
@@ -189,19 +196,29 @@ impl AppView {
         }
     }
 
-    fn render_engine_state(&self) -> impl IntoElement {
+    fn render_engine_state(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = crate::engines::name_of(self.docker.endpoint());
+        let task = self.engine_task.as_ref().map(|t| (t.running, t.lines.last().cloned().unwrap_or_default(), t.result.clone()));
+        let starting = task.as_ref().is_some_and(|t| t.0) || self.engine_wait.is_some();
+        let failed = task.as_ref().and_then(|t| t.2.clone()).and_then(|r| r.err());
+        let can_start = matches!(self.engine, Engine::Stopped(_));
         let (title, body, color) = match &self.engine {
             Engine::Connecting => (
                 "Connecting to Docker Engine…".to_string(),
                 format!("Looking for the engine at {}", self.docker.socket_path()),
                 ORANGE(),
             ),
+            Engine::Stopped(_) if starting => (
+                format!("Starting {name}…"),
+                task.as_ref().map(|t| t.1.clone()).filter(|l| !l.starts_with('$')).unwrap_or_else(|| "This usually takes a few seconds. Dockyard connects as soon as it's ready.".into()),
+                ORANGE(),
+            ),
             Engine::Stopped(err) => (
-                "Docker Engine is not running".to_string(),
-                format!(
-                    "Couldn't reach {} ({err}). Start your engine (Docker Desktop's backend, Colima or OrbStack) — this window reconnects automatically.",
+                format!("{name} is not running"),
+                failed.map(|e| format!("Couldn't start it: {e}")).unwrap_or_else(|| format!(
+                    "Couldn't reach {} ({err}). Start it here — Dockyard reconnects automatically.",
                     self.docker.socket_path()
-                ),
+                )),
                 RED(),
             ),
             Engine::Running => ("Loading…".to_string(), String::new(), GREEN()),
@@ -228,6 +245,19 @@ impl AppView {
                     .text_color(rgb(TEXT_MUTED()))
                     .child(body),
             )
+            .when(can_start && !starting, |d| {
+                d.child(
+                    div()
+                        .mt(px(6.))
+                        .flex()
+                        .gap(px(10.))
+                        .child(primary_button("engine-start", format!("Start {name}")).on_click(cx.listener(|this, _, _, cx| this.start_current_engine(cx))))
+                        .child(secondary_button("engine-choose", "Choose another engine").on_click(cx.listener(|this, _, _, cx| {
+                            this.navigate(Page::Settings, cx);
+                            this.settings_tab = SettingsTab::General;
+                        }))),
+                )
+            })
     }
 
     fn render_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

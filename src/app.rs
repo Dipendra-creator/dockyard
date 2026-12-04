@@ -7,6 +7,7 @@ use crate::prefs::Prefs;
 use crate::docker::conn::Endpoint;
 use crate::engines::{self, Kind, Probe};
 use crate::migrate::{self, MigEvent};
+use crate::tray::{self, TrayAction, TrayState};
 use crate::ui::gordon::{Gordon, GordonEvent};
 use crate::ui::logs::{LevelFilter, LogLine};
 use crate::updater::{self, Release, Updater};
@@ -497,6 +498,8 @@ pub struct Startup {
     pub detail_tab: Option<DetailTab>,
     pub settings_tab: Option<SettingsTab>,
     pub update_now: bool,
+    /// Launched at login: stay in the menu bar.
+    pub background: bool,
 }
 
 impl Startup {
@@ -543,6 +546,7 @@ impl Startup {
                     i += 1;
                 }
                 "--update" => s.update_now = true,
+                "--background" => s.background = true,
                 "--tab" => {
                     s.detail_tab = next.as_deref().and_then(|t| match t {
                         "logs" => Some(DetailTab::Logs),
@@ -631,6 +635,9 @@ pub struct AppView {
     pub engine_wait: Option<(Kind, Instant)>,
     pub colima_cfg: (u32, u32, u32),
     pub migration: Option<MigrationUi>,
+    autostart_done: bool,
+    tray_last: Option<TrayState>,
+    tray_engines: Vec<Endpoint>,
 }
 
 impl AppView {
@@ -717,10 +724,41 @@ impl AppView {
         let focus = cx.focus_handle();
         window.focus(&focus);
         crate::platform::configure_titlebar(window);
+
+        // Menu bar icon: clicks arrive here as TrayActions.
+        let (tray_tx, mut tray_rx) = unbounded::<TrayAction>();
+        tray::install(tray_tx);
+        cx.spawn(async move |this, cx| {
+            while let Some(action) = tray_rx.next().await {
+                if this.update(cx, |view, cx| view.handle_tray(action, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        // Closing the window keeps Dockyard in the menu bar (like Docker Desktop).
+        let weak = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_window, cx| {
+            let keep = weak.upgrade().map(|v| v.read(cx).prefs.keep_in_menu_bar).unwrap_or(false);
+            if keep && tray::available() {
+                tray::hide_to_menu_bar();
+                false
+            } else {
+                true
+            }
+        });
         cx.defer_in(window, |_, window, _| crate::platform::refresh_traffic_lights(window));
 
         let startup = Startup::from_args();
         let startup_settings_tab = startup.settings_tab;
+        if startup.background {
+            // Wait for the window to be on screen, then tuck it away.
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                let _ = cx.update(|_| tray::hide_to_menu_bar());
+            })
+            .detach();
+        }
         let page = startup.page.unwrap_or(Page::Containers);
         Self {
             startup,
@@ -818,6 +856,9 @@ impl AppView {
             custom_probe: None,
             engine_task: None,
             engine_wait: None,
+            autostart_done: false,
+            tray_last: None,
+            tray_engines: Vec::new(),
             colima_cfg: {
                 let cpus = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(4);
                 ((cpus / 2).clamp(2, 8), 4, 60)
@@ -992,6 +1033,181 @@ impl AppView {
         cx.notify();
     }
 
+    /// The engine spec for what Dockyard is connected to (or would start).
+    fn current_spec(&self) -> Option<engines::Spec> {
+        engines::start_target(self.docker.endpoint(), !self.prefs.engine.is_empty())
+    }
+
+    /// Starts the selected engine. Docker Desktop is started without its
+    /// dashboard window; Colima reuses its saved VM settings.
+    pub fn start_current_engine(&mut self, cx: &mut Context<Self>) {
+        let Some(spec) = self.current_spec() else {
+            self.push_notification(NotifyKind::Info, "No engine to start — pick one in Settings → Docker Engine".into(), cx);
+            return;
+        };
+        if spec.kind == Kind::DockerDesktop && cfg!(target_os = "macos") {
+            if let Err(e) = engines::dd_set_dashboard_on_startup(!self.prefs.dd_headless) {
+                eprintln!("couldn't update Docker Desktop settings: {e}");
+            }
+        }
+        // Auto-detected engine: point Dockyard at the one being started.
+        if !engines::same(&spec.endpoint, self.docker.endpoint()) {
+            let saved = self.prefs.engine.clone();
+            self.switch_engine(spec.endpoint.clone(), cx);
+            self.prefs.engine = saved;
+        }
+        let Some(argv) = engines::start_command(&spec, self.colima_cfg) else { return };
+        let suffix = if spec.kind == Kind::DockerDesktop && self.prefs.dd_headless { " (engine only)" } else { "" };
+        self.run_engine_task(format!("Starting {}{suffix}", spec.name), Some(spec.kind), argv, cx);
+    }
+
+    pub fn stop_current_engine(&mut self, cx: &mut Context<Self>) {
+        if let Some(spec) = self.current_spec() {
+            if let Some(stop) = spec.stop.clone() {
+                self.run_engine_task(format!("Stopping {}", spec.name), None, stop, cx);
+            }
+        }
+    }
+
+    pub fn restart_current_engine(&mut self, cx: &mut Context<Self>) {
+        let Some(spec) = self.current_spec() else { return };
+        match (spec.restart.clone(), spec.stop.clone()) {
+            (Some(r), _) => self.run_engine_task(format!("Restarting {}", spec.name), Some(spec.kind), r, cx),
+            (None, Some(stop)) => {
+                // Stop, then start once the stop finishes.
+                let start = engines::start_command(&spec, self.colima_cfg).unwrap_or_default();
+                let mut argv = if cfg!(windows) {
+                    vec!["cmd".to_string(), "/C".to_string()]
+                } else {
+                    vec!["sh".to_string(), "-c".to_string()]
+                };
+                argv.push(format!("{} && {}", shell_join(&stop), shell_join(&start)));
+                self.run_engine_task(format!("Restarting {}", spec.name), Some(spec.kind), argv, cx);
+            }
+            _ => {}
+        }
+    }
+
+    /// Quits, optionally stopping the engine first (in the background).
+    pub fn quit_app(&mut self, cx: &mut Context<Self>) {
+        if self.prefs.stop_engine_on_quit {
+            if let Some(stop) = self.current_spec().and_then(|s| s.stop) {
+                let program = crate::platform::find_executable(&stop[0]).unwrap_or_else(|| std::path::PathBuf::from(&stop[0]));
+                let _ = crate::platform::command(&program).args(&stop[1..]).spawn();
+            }
+        }
+        self.sync_prefs();
+        cx.quit();
+    }
+
+    pub fn set_launch_at_login(&mut self, on: bool, cx: &mut Context<Self>) {
+        match crate::platform::set_launch_at_login(on) {
+            Ok(()) => self.prefs.launch_at_login = on,
+            Err(e) => self.push_notification(NotifyKind::Error, format!("Couldn't change login item: {e}"), cx),
+        }
+        cx.notify();
+    }
+
+    fn show_and(&mut self, page: Page, cx: &mut Context<Self>) {
+        tray::show_app();
+        cx.activate(true);
+        self.navigate(page, cx);
+    }
+
+    pub fn handle_tray(&mut self, action: TrayAction, cx: &mut Context<Self>) {
+        match action {
+            TrayAction::Open => {
+                tray::show_app();
+                cx.activate(true);
+            }
+            TrayAction::Settings => self.show_and(Page::Settings, cx),
+            TrayAction::EngineSettings => {
+                self.show_and(Page::Settings, cx);
+                self.settings_tab = SettingsTab::General;
+            }
+            TrayAction::About => {
+                self.show_and(Page::Settings, cx);
+                self.settings_tab = SettingsTab::About;
+            }
+            TrayAction::DiskUsage => self.show_and(Page::Disk, cx),
+            TrayAction::StartEngine => self.start_current_engine(cx),
+            TrayAction::StopEngine => self.stop_current_engine(cx),
+            TrayAction::RestartEngine => self.restart_current_engine(cx),
+            TrayAction::SwitchEngine(ix) => {
+                if let Some(ep) = self.tray_engines.get(ix).cloned() {
+                    if !engines::same(&ep, self.docker.endpoint()) {
+                        self.switch_engine(ep, cx);
+                    }
+                    if self.engine != Engine::Running {
+                        self.start_current_engine(cx);
+                    }
+                }
+            }
+            TrayAction::Feedback => cx.open_url(&format!("https://github.com/{}/issues", updater::REPO)),
+            TrayAction::DockerHub => cx.open_url("https://hub.docker.com/"),
+            TrayAction::Docs => cx.open_url("https://docs.docker.com/"),
+            TrayAction::InstallUpdate => {
+                self.show_and(Page::Settings, cx);
+                self.settings_tab = SettingsTab::Updates;
+                self.install_update(cx);
+            }
+            TrayAction::Quit => self.quit_app(cx),
+        }
+        cx.notify();
+    }
+
+    /// Rebuilds the menu bar menu when the engine state changes.
+    fn sync_tray(&mut self) {
+        if !tray::available() {
+            return;
+        }
+        let name = engines::name_of(self.docker.endpoint());
+        let busy = self.engine_task.as_ref().is_some_and(|t| t.running) || self.engine_wait.is_some();
+        let running = self.engine == Engine::Running;
+        let status = if running {
+            format!("{name} engine is running")
+        } else if busy {
+            format!("{name} engine is starting…")
+        } else if self.engine == Engine::Connecting {
+            format!("Connecting to {name}…")
+        } else {
+            format!("{name} engine is stopped")
+        };
+        let spec = self.current_spec();
+        let mut engines_list = Vec::new();
+        let mut endpoints = Vec::new();
+        for s in engines::specs() {
+            let probe = self.engine_probes.iter().find(|(k, _)| *k == s.kind).map(|(_, p)| p.clone());
+            let current = engines::same(&s.endpoint, self.docker.endpoint());
+            let available = probe.as_ref().is_some_and(|p| p.installed);
+            if available || current {
+                engines_list.push((s.name.to_string(), current, available));
+                endpoints.push(s.endpoint.clone());
+            }
+        }
+        let state = TrayState {
+            status,
+            running,
+            busy,
+            can_start: spec.as_ref().is_some_and(|s| engines::start_command(s, self.colima_cfg).is_some()),
+            can_stop: spec.as_ref().is_some_and(|s| s.stop.is_some()),
+            engines: engines_list,
+            update: self
+                .updater
+                .update_available()
+                .then(|| self.updater.latest.as_ref().map(|r| r.version.clone()))
+                .flatten(),
+        };
+        if self.tray_last.as_ref() != Some(&state) {
+            tray::update(&state);
+            self.tray_last = Some(state);
+            self.tray_engines = endpoints;
+        }
+        if self.engine_probes.is_empty() && !self.probing && self.ticks % 5 == 1 {
+            self.probe_engines();
+        }
+    }
+
     /// Opens the "move my data" dialog for copying everything to `target`.
     pub fn open_migration(&mut self, target: Endpoint, cx: &mut Context<Self>) {
         let df_size = |name: &str| self.df.as_ref().and_then(|d| d.volume_size(name)).unwrap_or(0);
@@ -1084,7 +1300,14 @@ impl AppView {
     fn apply(&mut self, msg: Msg, cx: &mut Context<Self>) {
         match msg {
             Msg::Engine(up, err) => {
+                if !up && !self.autostart_done && self.engine == Engine::Connecting {
+                    self.autostart_done = true;
+                    if self.prefs.auto_start_engine {
+                        self.start_current_engine(cx);
+                    }
+                }
                 if up {
+                    self.autostart_done = true;
                     if self.engine != Engine::Running {
                         self.connected_at = format::now_unix();
                     }
@@ -1747,6 +1970,7 @@ impl AppView {
         if self.engine_wait.is_some() && self.ticks % 3 == 0 {
             self.probe_engines();
         }
+        self.sync_tray();
         let top_visible = self
             .detail
             .as_ref()
@@ -2623,6 +2847,13 @@ impl AppView {
         window.focus(&self.focus);
         cx.notify();
     }
+}
+
+fn shell_join(argv: &[String]) -> String {
+    argv.iter()
+        .map(|a| if a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:".contains(c)) { a.clone() } else { format!("'{}'", a.replace('\'', "'\\''")) })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn verb(a: ContainerAction) -> &'static str {

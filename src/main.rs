@@ -11,6 +11,7 @@ mod platform;
 mod prefs;
 mod updater;
 mod theme;
+mod tray;
 mod ui;
 mod worker;
 
@@ -73,6 +74,8 @@ fn main() {
                 |window, cx| cx.new(|cx| AppView::new(window, cx)),
             )
             .expect("failed to open window");
-            cx.activate(true);
+            if !std::env::args().any(|a| a == "--background") {
+                cx.activate(true);
+            }
         });
 }

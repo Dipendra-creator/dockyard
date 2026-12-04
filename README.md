@@ -46,6 +46,15 @@ and Podman (per platform) with live status, and can **install** (via Homebrew/wi
 each one. Switching reconnects instantly; the docker CLI (`docker context use`), terminals and Ask Gordon follow along.
 Any other engine (remote `tcp://` or a custom socket) can be entered by address.
 
+**Engine without Docker Desktop's dashboard:** when Dockyard opens and your selected engine isn't running, it
+starts it for you. For Docker Desktop that's `docker desktop start` with the dashboard window turned off, so you
+never see Docker Desktop's UI (it still runs a small windowless helper and its own menu bar icon while its engine is
+up). With Colima, OrbStack or another engine selected, Docker Desktop isn't touched at all.
+
+**Menu bar:** on macOS Dockyard has a menu bar icon like Docker Desktop's — engine status, open Dockyard, settings,
+switch engine, start/restart/stop the engine, disk usage, updates and quit. Closing the window keeps Dockyard in the
+menu bar, it can open at login (starting your engine), and it can stop the engine when you quit.
+
 **Moving your data:** each engine has its own VM, so containers, images and volumes don't carry over by themselves.
 **Move my data here** copies them engine-to-engine: images are streamed (`docker save` → `docker load`, nothing is
 re-downloaded, locally built images included), volume contents are copied as archives with permissions intact, and

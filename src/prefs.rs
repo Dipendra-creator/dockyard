@@ -35,6 +35,14 @@ pub struct Prefs {
     pub engine: String,
     /// Also run `docker context use` when switching engines.
     pub switch_cli_context: bool,
+    /// Start the selected engine when Dockyard opens and it isn't running.
+    pub auto_start_engine: bool,
+    /// Start Docker Desktop's engine without its dashboard window.
+    pub dd_headless: bool,
+    /// Closing the window keeps Dockyard running in the menu bar.
+    pub keep_in_menu_bar: bool,
+    pub launch_at_login: bool,
+    pub stop_engine_on_quit: bool,
 }
 
 impl Default for Prefs {
@@ -62,6 +70,11 @@ impl Default for Prefs {
             last_version: String::new(),
             engine: String::new(),
             switch_cli_context: true,
+            auto_start_engine: true,
+            dd_headless: true,
+            keep_in_menu_bar: true,
+            launch_at_login: false,
+            stop_engine_on_quit: false,
         }
     }
 }

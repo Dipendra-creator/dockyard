@@ -322,6 +322,65 @@ impl AppView {
                         cx.notify();
                     })),
             )
+            .child(div().mt(px(10.)).text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).child("Startup & menu bar"))
+            .child(self.toggle_row(
+                "auto-start",
+                "Start the engine when Dockyard opens",
+                "If the selected engine isn't running, Dockyard starts it for you (Docker Desktop's engine, Colima, OrbStack…).",
+                self.prefs.auto_start_engine,
+                |p| p.auto_start_engine = !p.auto_start_engine,
+                cx,
+            ))
+            .when(cfg!(target_os = "macos"), |d| {
+                d.child(self.toggle_row(
+                    "dd-headless",
+                    "Start Docker Desktop without its dashboard",
+                    "Runs only Docker Desktop's engine — no dashboard window. Docker Desktop still keeps a small windowless helper and its own whale icon while its engine runs; Colima avoids Docker Desktop entirely.",
+                    self.prefs.dd_headless,
+                    |p| p.dd_headless = !p.dd_headless,
+                    cx,
+                ))
+                .child(self.toggle_row(
+                    "keep-menu-bar",
+                    "Keep Dockyard in the menu bar when its window is closed",
+                    "Like Docker Desktop: closing the window hides Dockyard; reopen it from the menu bar icon.",
+                    self.prefs.keep_in_menu_bar,
+                    |p| p.keep_in_menu_bar = !p.keep_in_menu_bar,
+                    cx,
+                ))
+                .child({
+                    let on = self.prefs.launch_at_login;
+                    div()
+                        .id("login-item")
+                        .flex()
+                        .items_center()
+                        .gap(px(14.))
+                        .py(px(11.))
+                        .border_b_1()
+                        .border_color(rgb(TABLE_LINE()))
+                        .cursor_pointer()
+                        .child(toggle(("login-item", 0usize), on))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(div().text_size(px(13.5)).child("Open Dockyard at login"))
+                                .child(div().text_size(px(12.5)).text_color(rgb(TEXT_MUTED())).child(
+                                    "Starts in the menu bar (and starts your engine) when you log in.",
+                                )),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_launch_at_login(!on, cx)))
+                })
+            })
+            .child(self.toggle_row(
+                "stop-on-quit",
+                "Stop the engine when you quit Dockyard",
+                "Frees the engine's memory (the VM) when you're done, like quitting Docker Desktop.",
+                self.prefs.stop_engine_on_quit,
+                |p| p.stop_engine_on_quit = !p.stop_engine_on_quit,
+                cx,
+            ))
             .child(
                 card("ENGINE DETAILS")
                     .child(field("Endpoint", self.docker.socket_path()))
