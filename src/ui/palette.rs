@@ -28,6 +28,7 @@ pub enum PaletteAction {
     CheckUpdates,
     Refresh,
     SearchHub(String),
+    Engines,
 }
 
 #[derive(Clone)]
@@ -60,6 +61,7 @@ fn commands() -> Vec<PaletteItem> {
         item(Icon::Activity, ICON_MUTED(), "Go to Activity", "⌘7", PaletteAction::Navigate(Page::Activity)),
         item(Icon::Pie, ICON_MUTED(), "Go to Disk usage", "⌘8", PaletteAction::Navigate(Page::Disk)),
         item(Icon::Settings, ICON_MUTED(), "Open Settings", "⌘,", PaletteAction::Navigate(Page::Settings)),
+        item(Icon::Engine, BLUE(), "Switch Docker engine…", "Colima, OrbStack…", PaletteAction::Engines),
         item(Icon::Stop, BLUE(), "Stop all running containers", "", PaletteAction::StopAll),
         item(Icon::Download, BLUE(), "Pull an image…", "", PaletteAction::Pull(None)),
         item(Icon::Refresh, BLUE(), "Check for image updates", "", PaletteAction::CheckUpdates),
@@ -233,6 +235,10 @@ impl AppView {
                 self.check_image_updates(cx);
             }
             PaletteAction::Refresh => self.refresh_all(cx),
+            PaletteAction::Engines => {
+                self.navigate(Page::Settings, cx);
+                self.settings_tab = SettingsTab::General;
+            }
             PaletteAction::SearchHub(q) => {
                 self.navigate(Page::Hub, cx);
                 self.hub_ui.search.update(cx, |i, cx| i.set_text(q.clone(), cx));

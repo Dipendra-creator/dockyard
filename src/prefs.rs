@@ -31,6 +31,10 @@ pub struct Prefs {
     pub claude_model: String,
     /// Version that last ran, to announce updates.
     pub last_version: String,
+    /// Engine endpoint chosen in Settings (DOCKER_HOST form); empty = auto.
+    pub engine: String,
+    /// Also run `docker context use` when switching engines.
+    pub switch_cli_context: bool,
 }
 
 impl Default for Prefs {
@@ -56,6 +60,8 @@ impl Default for Prefs {
             claude_allow_actions: false,
             claude_model: String::new(),
             last_version: String::new(),
+            engine: String::new(),
+            switch_cli_context: true,
         }
     }
 }

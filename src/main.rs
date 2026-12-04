@@ -4,7 +4,9 @@
 mod app;
 mod assets;
 mod docker;
+mod engines;
 mod format;
+mod migrate;
 mod platform;
 mod prefs;
 mod updater;

@@ -41,9 +41,17 @@ Dockyard is a client. It talks to the Docker Engine API directly and looks for t
 rootless Docker and Podman. On Windows it uses the `\\.\pipe\docker_engine` named pipe. If the engine stops,
 Dockyard reconnects automatically.
 
-- **Keep Docker Desktop's engine, skip its window:** in Docker Desktop, go to *Settings → General* and untick
-  "Open Docker Dashboard when Docker Desktop starts".
-- **No Docker Desktop at all (macOS):** `brew install colima docker && colima start`.
+**Switching engines in the app:** *Settings → Docker Engine* lists Docker Desktop, Colima, OrbStack, Rancher Desktop
+and Podman (per platform) with live status, and can **install** (via Homebrew/winget), **start**, **stop** and **use**
+each one. Switching reconnects instantly; the docker CLI (`docker context use`), terminals and Ask Gordon follow along.
+Any other engine (remote `tcp://` or a custom socket) can be entered by address.
+
+**Moving your data:** each engine has its own VM, so containers, images and volumes don't carry over by themselves.
+**Move my data here** copies them engine-to-engine: images are streamed (`docker save` → `docker load`, nothing is
+re-downloaded, locally built images included), volume contents are copied as archives with permissions intact, and
+networks and containers are recreated with the same names, ports, environment and compose labels. It can stop the
+old engine's containers first (consistent database copies, no port clashes), start them on the new engine, and switch
+Dockyard over. The old engine keeps its copy until you delete it.
 
 ## Features
 

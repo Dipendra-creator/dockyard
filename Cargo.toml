@@ -1,6 +1,6 @@
 [package]
 name = "dockyard"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "A fast, native Docker dashboard written in Rust with GPUI"
 repository = "https://github.com/Dipendra-creator/dockyard"

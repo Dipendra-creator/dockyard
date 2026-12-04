@@ -4,6 +4,9 @@
 use crate::docker::*;
 use crate::format;
 use crate::prefs::Prefs;
+use crate::docker::conn::Endpoint;
+use crate::engines::{self, Kind, Probe};
+use crate::migrate::{self, MigEvent};
 use crate::ui::gordon::{Gordon, GordonEvent};
 use crate::ui::logs::{LevelFilter, LogLine};
 use crate::updater::{self, Release, Updater};
@@ -184,6 +187,11 @@ pub enum Msg {
     UpdateChecked { manual: bool, result: Result<Release, String> },
     UpdateDownloaded(Result<std::path::PathBuf, String>),
     UpdateInstalled(Result<std::path::PathBuf, String>),
+    Engines(Vec<(Kind, Probe)>),
+    CustomProbe(Result<Probe, String>),
+    EngineTaskLine(String),
+    EngineTaskDone(Result<(), String>),
+    Migrate(MigEvent),
     ImageData {
         id: String,
         inspect: Result<serde_json::Value, String>,
@@ -312,8 +320,37 @@ pub struct ActivityEntry {
     pub detail: String,
 }
 
+pub struct EngineTask {
+    pub title: String,
+    pub kind: Option<Kind>,
+    pub lines: Vec<String>,
+    pub running: bool,
+    pub result: Option<Result<(), String>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MigPhase {
+    Plan,
+    Running,
+    Done,
+}
+
+pub struct MigrationUi {
+    pub target: Endpoint,
+    pub target_name: String,
+    pub source_name: String,
+    pub source_kind: Kind,
+    pub plan: migrate::Plan,
+    pub phase: MigPhase,
+    pub rows: Vec<migrate::Row>,
+    pub summary: Option<(usize, usize, usize)>,
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub scroll: ScrollHandle,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsTab {
+    About,
     General,
     Appearance,
     Gordon,
@@ -430,6 +467,7 @@ pub enum Modal {
         busy: bool,
         error: Option<String>,
     },
+    Migrate,
 }
 
 #[derive(Clone, Debug)]
@@ -492,7 +530,8 @@ impl Startup {
                 "--settings" => {
                     s.page = Some(Page::Settings);
                     s.settings_tab = next.as_deref().and_then(|t| match t {
-                        "general" => Some(SettingsTab::General),
+                        "general" | "engine" => Some(SettingsTab::General),
+                        "about" => Some(SettingsTab::About),
                         "appearance" => Some(SettingsTab::Appearance),
                         "gordon" => Some(SettingsTab::Gordon),
                         "notifications" => Some(SettingsTab::Notifications),
@@ -580,32 +619,32 @@ pub struct AppView {
     pub settings_tab: SettingsTab,
     pub updater: Updater,
     pub gordon: Gordon,
+    /// Channel for app-level work that must survive engine switches.
+    pub app_tx: Tx,
+    conn_gen: u64,
+    supervisor_stop: CancelToken,
+    pub engine_probes: Vec<(Kind, Probe)>,
+    pub probing: bool,
+    pub custom_endpoint: Entity<TextInput>,
+    pub custom_probe: Option<Result<Probe, String>>,
+    pub engine_task: Option<EngineTask>,
+    pub engine_wait: Option<(Kind, Instant)>,
+    pub colima_cfg: (u32, u32, u32),
+    pub migration: Option<MigrationUi>,
 }
 
 impl AppView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let docker = Docker::detect();
-        let (tx, mut rx) = unbounded::<Msg>();
-
-        // Message pump: drain everything that's queued, apply it, render once.
-        cx.spawn(async move |this, cx| {
-            while let Some(first) = rx.next().await {
-                let mut batch = vec![first];
-                while let Ok(m) = rx.try_recv() {
-                    batch.push(m);
-                }
-                let res = this.update(cx, |view, cx| {
-                    for m in batch {
-                        view.apply(m, cx);
-                    }
-                    cx.notify();
-                });
-                if res.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        let saved_engine = Prefs::load().engine;
+        let docker = match Endpoint::from_docker_host(&saved_engine) {
+            Some(e) if !saved_engine.is_empty() => Docker::with_endpoint(e),
+            _ => Docker::detect(),
+        };
+        // Engine messages (replaced on every engine switch) and app messages.
+        let (tx, rx) = unbounded::<Msg>();
+        Self::spawn_pump(rx, Some(1), cx);
+        let (app_tx, app_rx) = unbounded::<Msg>();
+        Self::spawn_pump(app_rx, None, cx);
 
         // 1s ticker for charts, relative times and toast expiry.
         cx.spawn(async move |this, cx| loop {
@@ -616,7 +655,8 @@ impl AppView {
         })
         .detach();
 
-        worker::supervisor(docker.clone(), tx.clone());
+        let supervisor_stop = CancelToken::new();
+        worker::supervisor(docker.clone(), tx.clone(), supervisor_stop.clone());
 
         let containers_search = Self::make_input("Search", window, cx);
         let images_search = Self::make_input("Search", window, cx);
@@ -663,6 +703,7 @@ impl AppView {
         prefs.apply_appearance();
         let visible: HashSet<Col> = prefs.visible_cols.iter().cloned().collect();
         let networks_search = Self::make_input("Search", window, cx);
+        let custom_endpoint = Self::make_input("unix:///path/docker.sock, tcp://host:2375 or npipe:////./pipe/name", window, cx);
         let gordon_input = Self::make_input("Ask anything about your containers, images or Docker…", window, cx);
         cx.subscribe_in(&gordon_input, window, |this, _, ev: &InputEvent, _w, cx| {
             if let InputEvent::Submit(t) = ev {
@@ -768,7 +809,257 @@ impl AppView {
             settings_tab: startup_settings_tab.unwrap_or(SettingsTab::General),
             updater: Updater::new(),
             gordon: Gordon::new(gordon_input),
+            app_tx,
+            conn_gen: 1,
+            supervisor_stop,
+            engine_probes: Vec::new(),
+            probing: false,
+            custom_endpoint,
+            custom_probe: None,
+            engine_task: None,
+            engine_wait: None,
+            colima_cfg: {
+                let cpus = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(4);
+                ((cpus / 2).clamp(2, 8), 4, 60)
+            },
+            migration: None,
         }
+    }
+
+    /// Applies queued messages in batches. Engine pumps carry a generation and
+    /// stop once the user switches to another engine.
+    fn spawn_pump(mut rx: futures::channel::mpsc::UnboundedReceiver<Msg>, gen: Option<u64>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            while let Some(first) = rx.next().await {
+                let mut batch = vec![first];
+                while let Ok(m) = rx.try_recv() {
+                    batch.push(m);
+                }
+                let res = this.update(cx, |view, cx| {
+                    if gen.is_some_and(|g| g != view.conn_gen) {
+                        return false;
+                    }
+                    for m in batch {
+                        view.apply(m, cx);
+                    }
+                    cx.notify();
+                    true
+                });
+                if !matches!(res, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Connects to another engine: tears down streams, clears state and
+    /// starts a fresh supervisor.
+    pub fn switch_engine(&mut self, endpoint: Endpoint, cx: &mut Context<Self>) {
+        self.supervisor_stop.cancel();
+        for (_, t) in self.stat_streams.drain() {
+            t.cancel();
+        }
+        self.close_detail();
+        self.image_detail = None;
+        self.volume_detail = None;
+        self.networks_ui.detail = None;
+        self.stats.clear();
+        self.containers.clear();
+        self.images.clear();
+        self.volumes.clear();
+        self.networks.clear();
+        self.df = None;
+        self.info = None;
+        self.version = None;
+        self.loaded = RefreshSet::default();
+        self.activity.clear();
+        self.image_updates.clear();
+        self.pending.clear();
+        self.containers_ui.selected.clear();
+        self.images_ui.selected.clear();
+        self.volumes_ui.selected.clear();
+        self.cpu_history.clear();
+        self.mem_history.clear();
+        self.engine = Engine::Connecting;
+
+        let name = engines::name_of(&endpoint);
+        let kind = engines::kind_of(&endpoint);
+        self.prefs.engine = endpoint.to_docker_host();
+        if self.prefs.switch_cli_context {
+            if let Some(ctx) = engines::specs().into_iter().find(|s| s.kind == kind).and_then(|s| s.cli_context) {
+                let tx = self.app_tx.clone();
+                worker::spawn(move || {
+                    if let Some(docker) = crate::platform::find_executable("docker") {
+                        let out = crate::platform::command(&docker).args(["context", "use", ctx]).output();
+                        if let Ok(o) = out {
+                            if !o.status.success() {
+                                notify(&tx, NotifyKind::Info, format!("docker CLI context '{ctx}' not found — the CLI still uses its old engine"));
+                            }
+                        }
+                    }
+                });
+            }
+        }
+
+        self.conn_gen += 1;
+        let (tx, rx) = unbounded::<Msg>();
+        Self::spawn_pump(rx, Some(self.conn_gen), cx);
+        self.tx = tx.clone();
+        self.docker = Docker::with_endpoint(endpoint);
+        self.supervisor_stop = CancelToken::new();
+        worker::supervisor(self.docker.clone(), tx, self.supervisor_stop.clone());
+        self.push_notification(NotifyKind::Success, format!("Switched to {name}"), cx);
+        self.probe_engines();
+        cx.notify();
+    }
+
+    pub fn probe_engines(&mut self) {
+        if self.probing {
+            return;
+        }
+        self.probing = true;
+        let tx = self.app_tx.clone();
+        worker::spawn(move || {
+            let specs = engines::specs();
+            let handles: Vec<_> = specs
+                .into_iter()
+                .map(|s| std::thread::spawn(move || (s.kind, engines::probe(&s))))
+                .collect();
+            let list = handles.into_iter().filter_map(|h| h.join().ok()).collect();
+            send(&tx, Msg::Engines(list));
+        });
+    }
+
+    pub fn probe_custom(&mut self, cx: &mut Context<Self>) {
+        let text = self.custom_endpoint.read(cx).text().trim().to_string();
+        let tx = self.app_tx.clone();
+        worker::spawn(move || {
+            let res = match Endpoint::from_docker_host(&text) {
+                Some(e) => Ok(engines::probe_endpoint(&e)),
+                None => Err("Use unix://, tcp:// or npipe://".to_string()),
+            };
+            send(&tx, Msg::CustomProbe(res));
+        });
+    }
+
+    /// Runs an install/start/stop command, streaming its output into Settings.
+    pub fn run_engine_task(&mut self, title: String, kind: Option<Kind>, argv: Vec<String>, cx: &mut Context<Self>) {
+        if self.engine_task.as_ref().is_some_and(|t| t.running) || argv.is_empty() {
+            return;
+        }
+        self.engine_task = Some(EngineTask { title, kind, lines: vec![format!("$ {}", argv.join(" "))], running: true, result: None });
+        let tx = self.app_tx.clone();
+        worker::spawn(move || {
+            let program = crate::platform::find_executable(&argv[0]).unwrap_or_else(|| std::path::PathBuf::from(&argv[0]));
+            let mut cmd = crate::platform::command(&program);
+            cmd.args(&argv[1..])
+                .env("HOMEBREW_NO_AUTO_UPDATE", "1")
+                .env("NONINTERACTIVE", "1")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    send(&tx, Msg::EngineTaskDone(Err(format!("couldn't run {}: {e}", argv[0]))));
+                    return;
+                }
+            };
+            let mut readers = Vec::new();
+            for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
+                let tx = tx.clone();
+                readers.push(std::thread::spawn(move || {
+                    use std::io::BufRead;
+                    for line in std::io::BufReader::new(stream).lines().map_while(Result::ok) {
+                        let line = crate::docker::api::clean_log_line(&line);
+                        if !line.trim().is_empty() {
+                            send(&tx, Msg::EngineTaskLine(line));
+                        }
+                    }
+                }));
+            }
+            for r in readers {
+                let _ = r.join();
+            }
+            let res = match child.wait() {
+                Ok(s) if s.success() => Ok(()),
+                Ok(s) => Err(format!("exited with {s}")),
+                Err(e) => Err(e.to_string()),
+            };
+            send(&tx, Msg::EngineTaskDone(res));
+        });
+        cx.notify();
+    }
+
+    /// Opens the "move my data" dialog for copying everything to `target`.
+    pub fn open_migration(&mut self, target: Endpoint, cx: &mut Context<Self>) {
+        let df_size = |name: &str| self.df.as_ref().and_then(|d| d.volume_size(name)).unwrap_or(0);
+        let used: HashSet<&str> = self.containers.iter().map(|c| c.image_id.as_str()).collect();
+        let containers = self
+            .containers
+            .iter()
+            .map(|c| migrate::CtItem {
+                id: c.id.clone(),
+                name: c.name(),
+                image: c.image.clone(),
+                image_id: c.image_id.clone(),
+                running: c.is_running() || c.is_paused(),
+                volumes: c.mounts.iter().filter(|m| m.kind == "volume").filter_map(|m| m.name.clone()).collect(),
+                selected: true,
+            })
+            .collect();
+        let volumes = self
+            .volumes
+            .iter()
+            .map(|v| migrate::VolItem {
+                name: v.name.clone(),
+                size: df_size(&v.name),
+                users: self.volume_users(&v.name).into_iter().map(|u| u.1).collect(),
+                selected: true,
+            })
+            .collect();
+        let images = self
+            .images
+            .iter()
+            .map(|i| {
+                let tags: Vec<String> = i.repo_tags.clone().unwrap_or_default().into_iter().filter(|t| t != "<none>:<none>").collect();
+                let is_used = used.contains(i.id.as_str());
+                migrate::ImgItem { id: i.id.clone(), tags, size: i.size, used: is_used, selected: is_used }
+            })
+            .collect();
+        let source_kind = engines::kind_of(self.docker.endpoint());
+        self.migration = Some(MigrationUi {
+            target_name: engines::name_of(&target),
+            source_name: engines::name_of(self.docker.endpoint()),
+            source_kind,
+            target,
+            plan: migrate::Plan { images, volumes, containers, stop_source: true, start_after: true, switch_after: true },
+            phase: MigPhase::Plan,
+            rows: Vec::new(),
+            summary: None,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            scroll: ScrollHandle::new(),
+        });
+        self.modal = Some(Modal::Migrate);
+        cx.notify();
+    }
+
+    pub fn start_migration(&mut self, cx: &mut Context<Self>) {
+        let Some(m) = self.migration.as_mut() else { return };
+        if m.phase != MigPhase::Plan {
+            return;
+        }
+        m.phase = MigPhase::Running;
+        let (source, target, plan, cancel, tx) = (
+            self.docker.clone(),
+            Docker::with_endpoint(m.target.clone()),
+            m.plan.clone(),
+            m.cancel.clone(),
+            self.app_tx.clone(),
+        );
+        worker::spawn(move || migrate::run(source, target, plan, cancel, tx));
+        cx.notify();
     }
 
     /// Creates a text input whose changes re-render this view.
@@ -858,6 +1149,14 @@ impl AppView {
                 }
             }
             Msg::Df(df) => {
+                // Fill in volume sizes for an open migration plan.
+                if let Some(m) = self.migration.as_mut().filter(|m| m.phase == MigPhase::Plan) {
+                    for v in m.plan.volumes.iter_mut() {
+                        if let Some(size) = df.volume_size(&v.name) {
+                            v.size = size;
+                        }
+                    }
+                }
                 self.df = Some(df);
                 self.loaded.df = true;
             }
@@ -1106,6 +1405,67 @@ impl AppView {
                 }
             },
             Msg::Gordon { gen, ev } => self.apply_gordon_event(gen, ev),
+            Msg::Engines(list) => {
+                self.probing = false;
+                if let Some((kind, started)) = self.engine_wait {
+                    let up = list.iter().any(|(k, p)| *k == kind && p.running);
+                    if up || started.elapsed() > Duration::from_secs(180) {
+                        self.engine_wait = None;
+                    }
+                }
+                self.engine_probes = list;
+            }
+            Msg::CustomProbe(res) => self.custom_probe = Some(res),
+            Msg::EngineTaskLine(line) => {
+                if let Some(t) = self.engine_task.as_mut() {
+                    t.lines.push(line);
+                    if t.lines.len() > 400 {
+                        t.lines.drain(..t.lines.len() - 400);
+                    }
+                }
+            }
+            Msg::EngineTaskDone(res) => {
+                let mut wait = None;
+                if let Some(t) = self.engine_task.as_mut() {
+                    t.running = false;
+                    if let Err(e) = &res {
+                        t.lines.push(format!("✗ {e}"));
+                    } else {
+                        t.lines.push("✓ Done".into());
+                        // GUI apps return before their engine is up; keep checking.
+                        wait = t.kind;
+                    }
+                    t.result = Some(res);
+                }
+                if let Some(k) = wait {
+                    self.engine_wait = Some((k, Instant::now()));
+                }
+                self.probe_engines();
+            }
+            Msg::Migrate(ev) => {
+                let mut switch_to = None;
+                if let Some(m) = self.migration.as_mut() {
+                    match ev {
+                        MigEvent::Rows(rows) => m.rows = rows,
+                        MigEvent::Update(ix, st) => {
+                            if let Some(r) = m.rows.get_mut(ix) {
+                                r.state = st;
+                            }
+                        }
+                        MigEvent::Finished { moved, skipped, failed } => {
+                            m.phase = MigPhase::Done;
+                            m.summary = Some((moved, skipped, failed));
+                            let cancelled = m.cancel.load(std::sync::atomic::Ordering::SeqCst);
+                            if m.plan.switch_after && !cancelled {
+                                switch_to = Some(m.target.clone());
+                            }
+                        }
+                    }
+                }
+                if let Some(t) = switch_to {
+                    self.switch_engine(t, cx);
+                }
+            }
             Msg::ClaudeDetected(res) => self.gordon.claude = Some(res),
             Msg::UpdateChecked { manual, result } => {
                 self.updater.last_checked = format::now_unix();
@@ -1144,7 +1504,7 @@ impl AppView {
             Msg::UpdateDownloaded(res) => match res {
                 Ok(path) => {
                     self.updater.status = updater::Status::Installing;
-                    let tx = self.tx.clone();
+                    let tx = self.app_tx.clone();
                     worker::spawn(move || {
                         let res = updater::install(&path).map_err(|e| e.to_string());
                         let _ = std::fs::remove_file(&path);
@@ -1383,6 +1743,9 @@ impl AppView {
         }
         if self.updater.status == updater::Status::Downloading {
             cx.notify();
+        }
+        if self.engine_wait.is_some() && self.ticks % 3 == 0 {
+            self.probe_engines();
         }
         let top_visible = self
             .detail
@@ -2028,9 +2391,12 @@ impl AppView {
 
     pub fn open_in_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
         self.menu = None;
-        let cmd = format!(
-            "docker exec -it {id} sh -c 'command -v bash >/dev/null && exec bash || exec sh'"
-        );
+        let host = self.docker.endpoint().to_docker_host();
+        let cmd = if cfg!(windows) {
+            format!("set DOCKER_HOST={host}&& docker exec -it {id} sh")
+        } else {
+            format!("DOCKER_HOST={host} docker exec -it {id} sh -c 'command -v bash >/dev/null && exec bash || exec sh'")
+        };
         if let Err(e) = crate::platform::open_terminal(Some(&cmd)) {
             self.push_notification(NotifyKind::Error, format!("Couldn't open Terminal: {e}"), cx);
         }
@@ -2185,7 +2551,7 @@ impl AppView {
             return;
         }
         self.updater.status = updater::Status::Checking;
-        let tx = self.tx.clone();
+        let tx = self.app_tx.clone();
         worker::spawn(move || {
             let result = updater::fetch_latest().map_err(|e| e.to_string());
             send(&tx, Msg::UpdateChecked { manual, result });
@@ -2208,7 +2574,7 @@ impl AppView {
         let dest = std::env::temp_dir().join(&asset.name);
         self.updater.download_path = Some(dest.clone());
         self.updater.status = updater::Status::Downloading;
-        let tx = self.tx.clone();
+        let tx = self.app_tx.clone();
         worker::spawn(move || {
             let res = updater::download(&asset, &dest).map(|_| dest).map_err(|e| e.to_string());
             send(&tx, Msg::UpdateDownloaded(res));
@@ -2235,7 +2601,8 @@ impl AppView {
 
     pub fn global_action_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.modal.is_some() {
-            if !matches!(self.modal, Some(Modal::Pull { busy: true, .. })) {
+            let migrating = self.migration.as_ref().is_some_and(|m| m.phase == MigPhase::Running);
+            if !matches!(self.modal, Some(Modal::Pull { busy: true, .. })) && !migrating {
                 self.modal = None;
             }
         } else if self.menu.is_some() {

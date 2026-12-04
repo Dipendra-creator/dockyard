@@ -25,18 +25,20 @@ pub fn notify(tx: &Tx, kind: NotifyKind, text: impl Into<String>) {
 
 /// Keeps a connection to the engine alive: pings until reachable, loads all
 /// data, then follows the events stream. Reconnects automatically.
-pub fn supervisor(docker: Docker, tx: Tx) {
+pub fn supervisor(docker: Docker, tx: Tx, stop: CancelToken) {
     spawn(move || loop {
-        if tx.is_closed() {
+        if tx.is_closed() || stop.is_cancelled() {
             return;
         }
         match docker.ping() {
             Ok(()) => {
                 send(&tx, Msg::Engine(true, String::new()));
                 refresh(&docker, &tx, RefreshSet::all());
-                let cancel = CancelToken::new();
                 let etx = tx.clone();
-                let res = docker.stream_events(&cancel, 7 * 86400, |ev| send(&etx, Msg::Event(ev)));
+                let res = docker.stream_events(&stop, 7 * 86400, |ev| send(&etx, Msg::Event(ev)));
+                if stop.is_cancelled() {
+                    return;
+                }
                 if docker.ping().is_err() {
                     let err = res
                         .err()

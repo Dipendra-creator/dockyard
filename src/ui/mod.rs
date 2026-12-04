@@ -2,6 +2,7 @@ pub mod components;
 pub mod container_detail;
 pub mod containers;
 pub mod images;
+pub mod engine_ui;
 pub mod gordon;
 pub mod settings;
 pub mod logs;

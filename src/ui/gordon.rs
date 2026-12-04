@@ -130,6 +130,7 @@ fn run_claude(
     system: String,
     allow_actions: bool,
     model: String,
+    docker_host: String,
     child_slot: Arc<Mutex<Option<Child>>>,
     gen: u64,
     tx: worker::Tx,
@@ -142,6 +143,7 @@ fn run_claude(
         .arg("--append-system-prompt")
         .arg(&system)
         .current_dir(crate::platform::home_dir())
+        .env("DOCKER_HOST", &docker_host)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -258,7 +260,7 @@ fn run_claude(
 
 impl AppView {
     pub fn detect_claude(&mut self) {
-        let tx = self.tx.clone();
+        let tx = self.app_tx.clone();
         worker::spawn(move || {
             let res = crate::platform::find_executable("claude").ok_or_else(|| {
                 "Claude Code CLI wasn't found on your PATH.".to_string()
@@ -335,8 +337,9 @@ impl AppView {
         let gen = self.gordon.gen;
         let (session, system) = (self.gordon.session_id.clone(), self.gordon_context());
         let (allow, model) = (self.prefs.claude_allow_actions, self.prefs.claude_model.clone());
-        let (slot, tx) = (self.gordon.child.clone(), self.tx.clone());
-        worker::spawn(move || run_claude(claude, prompt, session, system, allow, model, slot, gen, tx));
+        let (slot, tx) = (self.gordon.child.clone(), self.app_tx.clone());
+        let host = self.docker.endpoint().to_docker_host();
+        worker::spawn(move || run_claude(claude, prompt, session, system, allow, model, host, slot, gen, tx));
         self.gordon.scroll.scroll_to_bottom();
         cx.notify();
     }

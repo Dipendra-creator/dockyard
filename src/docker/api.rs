@@ -108,6 +108,31 @@ impl Docker {
         out
     }
 
+    pub fn with_endpoint(endpoint: Endpoint) -> Self {
+        Self {
+            http: Http::new(endpoint),
+        }
+    }
+
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.http.endpoint
+    }
+
+    pub fn http(&self) -> &Http {
+        &self.http
+    }
+
+    /// GET returning raw JSON.
+    pub fn get_json(&self, path: &str) -> Result<serde_json::Value> {
+        self.get(path)
+    }
+
+    /// Any request with a JSON body; returns the response body.
+    pub fn send_json(&self, method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<Vec<u8>> {
+        let bytes = body.map(|b| b.to_string().into_bytes());
+        self.call(method, path, bytes.as_deref())
+    }
+
     pub fn socket_path(&self) -> String {
         self.http.endpoint.display()
     }

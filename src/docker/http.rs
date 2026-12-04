@@ -342,6 +342,88 @@ impl Http {
     }
 }
 
+impl Http {
+    /// Streams the response body of `GET src_path` on `self` into the request
+    /// body of `method dst_path` on `dst` (chunked), e.g. `docker save` piped
+    /// straight into another engine's `docker load`. Returns the target's
+    /// response body.
+    pub fn pipe_to(
+        &self,
+        src_path: &str,
+        dst: &Http,
+        method: &str,
+        dst_path: &str,
+        content_type: &str,
+        mut progress: impl FnMut(u64),
+    ) -> Result<Vec<u8>> {
+        let mut out = dst.connect(None)?;
+        let head = format!(
+            "{method} {dst_path} HTTP/1.1\r\nHost: docker\r\nUser-Agent: dockyard\r\nContent-Type: {content_type}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        );
+        out.write_all(head.as_bytes())?;
+
+        let mut src = self.connect(None)?;
+        Self::send_request(&mut src, "GET", src_path, None)?;
+        let mut reader = BufReader::with_capacity(256 * 1024, src);
+        let src_head = Self::read_head(&mut reader)?;
+        if !(200..300).contains(&src_head.status) {
+            let mut body = Vec::new();
+            let _ = Self::read_body(&mut reader, &src_head, |c| {
+                body.extend_from_slice(c);
+                true
+            });
+            bail!(error_message(src_head.status, &body));
+        }
+        let mut sent: u64 = 0;
+        let mut write_err: Option<std::io::Error> = None;
+        Self::read_body(&mut reader, &src_head, |chunk| {
+            let res = out
+                .write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
+                .and_then(|_| out.write_all(chunk))
+                .and_then(|_| out.write_all(b"\r\n"));
+            match res {
+                Ok(()) => {
+                    sent += chunk.len() as u64;
+                    progress(sent);
+                    true
+                }
+                Err(e) => {
+                    write_err = Some(e);
+                    false
+                }
+            }
+        })?;
+        if write_err.is_none() {
+            if let Err(e) = out.write_all(b"0\r\n\r\n").and_then(|_| out.flush()) {
+                write_err = Some(e);
+            }
+        }
+        // Read the target's verdict even if the upload broke off early.
+        let mut dst_reader = BufReader::new(out);
+        let dst_head = match Self::read_head(&mut dst_reader) {
+            Ok(h) => h,
+            Err(e) => {
+                return Err(match write_err {
+                    Some(w) => anyhow!("upload failed: {w}"),
+                    None => e,
+                })
+            }
+        };
+        let mut body = Vec::new();
+        let _ = Self::read_body(&mut dst_reader, &dst_head, |c| {
+            body.extend_from_slice(c);
+            true
+        });
+        if !(200..300).contains(&dst_head.status) {
+            bail!(error_message(dst_head.status, &body));
+        }
+        if let Some(e) = write_err {
+            bail!("upload failed: {e}");
+        }
+        Ok(body)
+    }
+}
+
 /// Splits a byte stream into newline-delimited records (JSON lines).
 #[derive(Default)]
 pub struct LineSplitter {

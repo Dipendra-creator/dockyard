@@ -263,6 +263,12 @@ impl AppView {
                             this.refresh_all(cx);
                         }),
                     ))
+                    .child(menu_item("e-switch", Some(Icon::Engine), "Switch engine…", false).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.navigate(Page::Settings, cx);
+                            this.settings_tab = SettingsTab::General;
+                        }),
+                    ))
                     .child(menu_item("e-settings", Some(Icon::Settings), "Settings", false).on_click(
                         cx.listener(|this, _, _, cx| this.navigate(Page::Settings, cx)),
                     ))
@@ -502,6 +508,33 @@ impl AppView {
             })
         };
 
+        if let Modal::Migrate = modal {
+            let running = self.migration.as_ref().is_some_and(|m| m.phase == MigPhase::Running);
+            let dialog = self.render_migration(cx);
+            return Some(
+                deferred(
+                    div()
+                        .id("modal-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(rgba(OVERLAY()))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !running {
+                                this.modal = None;
+                                this.migration = None;
+                                cx.notify();
+                            }
+                        }))
+                        .child(dialog.on_click(|_, _, cx| cx.stop_propagation())),
+                )
+                .with_priority(3)
+                .into_any_element(),
+            );
+        }
         let content = match modal {
             Modal::Confirm { title: t, body, confirm, action } => {
                 let action = action.clone();
@@ -629,6 +662,7 @@ impl AppView {
                             ),
                     )
             }
+            Modal::Migrate => unreachable!(),
             Modal::CreateVolume { input, busy, error } => {
                 let busy = *busy;
                 dialog

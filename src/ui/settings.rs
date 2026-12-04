@@ -66,13 +66,14 @@ impl AppView {
 
     pub fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tabs = [
-            (SettingsTab::General, Icon::Settings, "General"),
+            (SettingsTab::General, Icon::Engine, "Docker Engine"),
             (SettingsTab::Appearance, Icon::Palette, "Appearance"),
             (SettingsTab::Gordon, Icon::Sparkles, "Ask Gordon"),
             (SettingsTab::Notifications, Icon::Bell, "Notifications"),
             (SettingsTab::Updates, Icon::Download, "Software updates"),
             (SettingsTab::CleanUp, Icon::Trash, "Clean up"),
             (SettingsTab::Shortcuts, Icon::Terminal, "Keyboard shortcuts"),
+            (SettingsTab::About, Icon::Info, "About"),
         ];
         let mut nav = div().w(px(210.)).flex_none().flex().flex_col().gap(px(2.)).pt(px(4.));
         for (t, i, label) in tabs {
@@ -102,7 +103,8 @@ impl AppView {
             );
         }
         let content = match self.settings_tab {
-            SettingsTab::General => self.settings_general(),
+            SettingsTab::General => self.settings_engine(window, cx),
+            SettingsTab::About => self.settings_about(),
             SettingsTab::Appearance => self.settings_appearance(cx),
             SettingsTab::Gordon => self.settings_gordon(cx),
             SettingsTab::Notifications => self.settings_notifications(cx),
@@ -110,7 +112,6 @@ impl AppView {
             SettingsTab::CleanUp => self.settings_cleanup(cx),
             SettingsTab::Shortcuts => self.settings_shortcuts(),
         };
-        let _ = window;
         div()
             .size_full()
             .flex()
@@ -142,48 +143,20 @@ impl AppView {
             .into_any_element()
     }
 
-    fn settings_general(&self) -> AnyElement {
-        let info = self.info.clone().unwrap_or_default();
-        let version = self.version.clone().unwrap_or_default();
+    fn settings_about(&self) -> AnyElement {
         div()
             .flex()
             .flex_col()
-            .child(section_title("Docker Engine").mt(px(0.)))
-            .child(kv_row("Status", match &self.engine {
-                Engine::Running => "Running".to_string(),
-                Engine::Connecting => "Connecting…".to_string(),
-                Engine::Stopped(e) => format!("Stopped — {e}"),
-            }))
-            .child(kv_row("Endpoint", self.docker.socket_path()))
-            .child(kv_row(
-                "Engine",
-                format!(
-                    "{} (API {}){}",
-                    version.version,
-                    version.api_version,
-                    version.platform.map(|p| format!(" · {}", p.name)).unwrap_or_default()
-                ),
-            ))
-            .child(kv_row("Operating system", format!("{} · {} · {}", info.operating_system, info.os_type, info.architecture)))
-            .child(kv_row("Kernel", info.kernel_version.clone()))
-            .child(kv_row("Resources", format!("{} CPUs · {} memory", info.ncpu, format::bytes(info.mem_total.max(0) as u64))))
-            .child(kv_row("Storage driver", format!("{} · {}", info.driver, info.docker_root_dir)))
-            .child(kv_row(
-                "Objects",
-                format!(
-                    "{} containers ({} running, {} paused, {} stopped) · {} images",
-                    info.containers, info.containers_running, info.containers_paused, info.containers_stopped, info.images
-                ),
-            ))
-            .child(section_title("About Dockyard"))
+            .child(section_title("About Dockyard").mt(px(0.)))
             .child(kv_row("Version", updater::VERSION))
             .child(kv_row("Source", format!("github.com/{}", updater::REPO)))
+            .child(kv_row("Engine endpoint", self.docker.socket_path()))
             .child(
                 div()
                     .mt(px(10.))
                     .text_size(px(13.))
                     .text_color(rgb(TEXT_MUTED()))
-                    .child("Dockyard is a native Rust + GPUI dashboard for the Docker Engine. It talks to the engine socket directly, starts instantly and uses a fraction of the memory of Electron dashboards. Not affiliated with Docker, Inc."),
+                    .child("Dockyard is a native Rust + GPUI dashboard for container engines. It talks to the engine API directly, starts instantly and uses a fraction of the memory of Electron dashboards. Not affiliated with Docker, Inc."),
             )
             .into_any_element()
     }

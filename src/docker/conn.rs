@@ -32,6 +32,15 @@ impl Endpoint {
         None
     }
 
+    /// The DOCKER_HOST value that points the docker CLI at this endpoint.
+    pub fn to_docker_host(&self) -> String {
+        match self {
+            Endpoint::Unix(p) => format!("unix://{}", p.display()),
+            Endpoint::Tcp(a) => format!("tcp://{a}"),
+            Endpoint::Pipe(p) => format!("npipe://{}", p.replace('\\', "/")),
+        }
+    }
+
     pub fn exists(&self) -> bool {
         match self {
             Endpoint::Unix(p) => p.exists(),

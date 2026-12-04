@@ -399,24 +399,7 @@ impl AppView {
                         cx.notify();
                     })),
             )
-            .child(div().w(px(12.)))
-            .child(
-                div()
-                    .id("sign-in")
-                    .h(px(29.5))
-                    .px(px(14.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.))
-                    .bg(rgb(if header_is_plain() { BLUE() } else { 0xffffff }))
-                    .text_color(rgb(if header_is_plain() { 0xffffff } else { 0x000000 }))
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.9))
-                    .child("Sign in")
-                    .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://hub.docker.com/"))),
-            )
+            .child(div().w(px(4.)))
             .children(caption_buttons(window))
     }
 
@@ -517,6 +500,14 @@ impl AppView {
                     .gap(px(8.))
                     .child(icon(Icon::Engine, 17., color))
                     .child(div().text_color(rgb(color)).child(label))
+                    .when(crate::engines::kind_of(self.docker.endpoint()) != crate::engines::Kind::DockerDesktop, |d| {
+                        d.child(
+                            div()
+                                .text_color(rgb(STATUS_TEXT()))
+                                .truncate()
+                                .child(format!("· {}", crate::engines::name_of(self.docker.endpoint()))),
+                        )
+                    })
                     .child(div().flex_1())
                     .child(
                         div()
